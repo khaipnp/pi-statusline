@@ -22,6 +22,12 @@ pi install git:github.com/khaipnp/pi-statusline
 pi install git:github.com/khaipnp/pi-cache-countdown
 ```
 
+Pin a release for a stable install:
+
+```bash
+pi install git:github.com/khaipnp/pi-statusline@v0.1.0
+```
+
 ## Usage
 
 Run `/statusline` to open a checklist. `Enter`/`Space` toggles an item, `Esc` closes. Unchecking **custom statusline** restores Pi's built-in footer.
