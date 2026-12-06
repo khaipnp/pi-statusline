@@ -3,7 +3,7 @@
 Replaces the Pi footer with a configurable statusline:
 
 ```
-↑12k ↓3k cache: R40k W2k hit: 87.5% $0.123 ctx 45.2%/200k ⏱ 4:32      claude-opus-5-5 • high (main)
+↑12k ↓3k cache: R40k W2k hit: 87.5% $0.123 ctx 45.2%/200k ⏱ 4:32/5m      claude-opus-5-5 • high (main)
 ```
 
 - `↑` / `↓`: input / output tokens for the whole session (incl. tool, subagent and compaction usage).
