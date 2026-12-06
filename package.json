@@ -1,6 +1,6 @@
 {
   "name": "pi-statusline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pi extension: configurable statusline (tokens, cache, hit rate, cost, context window, cache TTL) with a /statusline checklist",
   "keywords": [
     "pi-package"
