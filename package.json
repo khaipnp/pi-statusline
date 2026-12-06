@@ -1,0 +1,23 @@
+{
+  "name": "pi-statusline",
+  "version": "0.1.0",
+  "description": "Pi extension: configurable statusline (tokens, cache, hit rate, cost, context window, cache TTL) with a /statusline checklist",
+  "keywords": [
+    "pi-package"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/khaipnp/pi-statusline.git"
+  },
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./extensions/statusline.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}

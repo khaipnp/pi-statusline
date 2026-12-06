@@ -1,0 +1,33 @@
+# pi-statusline
+
+Replaces the Pi footer with a configurable statusline:
+
+```
+↑12k ↓3k cache: R40k W2k hit: 87.5% $0.123 ctx 45.2%/200k ⏱ 4:32      claude-opus-5-5 (main)
+```
+
+- `↑` / `↓`: input / output tokens for the whole session (incl. tool, subagent and compaction usage).
+- `cache:`: cache read / write tokens for the session.
+- `hit:`: cache hit rate of the latest response.
+- `$`: session cost.
+- `ctx`: context window usage; yellow above 70%, red above 90%.
+- `⏱`: prompt-cache TTL countdown, provided by [pi-cache-countdown](https://github.com/khaipnp/pi-cache-countdown) (install it separately; hidden if absent).
+- Right side: model and git branch. Statuses from other extensions are shown on a second line.
+
+## Install
+
+```bash
+pi install git:github.com/khaipnp/pi-statusline
+# optional, for the ⏱ TTL item
+pi install git:github.com/khaipnp/pi-cache-countdown
+```
+
+## Usage
+
+Run `/statusline` to open a checklist. `Enter`/`Space` toggles an item, `Esc` closes. Unchecking **custom statusline** restores Pi's built-in footer.
+
+Choices are saved to `~/.pi/agent/statusline.json` (Pi's agent directory) and apply to all sessions.
+
+## License
+
+MIT

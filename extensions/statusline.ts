@@ -1,0 +1,181 @@
+/**
+ * Custom statusline (footer):
+ *   ↑in ↓out cache: R W hit: % $cost ctx %/window ⏱ ttl      model (branch)
+ * ttl comes from the "cache" status set by pi-cache-countdown.
+ * /statusline opens a checklist to show/hide each item; choices persist in
+ * <agent dir>/statusline.json (default ~/.pi/agent). Unchecking "custom statusline" restores Pi's built-in footer.
+ */
+
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, getSettingsListTheme } from "@earendil-works/pi-coding-agent";
+import { Container, type SettingItem, SettingsList, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+
+const TTL_STATUS_KEY = "cache";
+const CONFIG_PATH = join(getAgentDir(), "statusline.json");
+const ON = "[x]";
+const OFF = "[ ]";
+
+const ITEMS = [
+	["enabled", "custom statusline"],
+	["input", "↑ input tokens"],
+	["output", "↓ output tokens"],
+	["cache", "cache: read/write"],
+	["hit", "hit: cache hit rate"],
+	["cost", "$ cost"],
+	["ctx", "ctx: context window"],
+	["ttl", "⏱ cache ttl"],
+	["model", "model"],
+	["branch", "git branch"],
+	["statuses", "other extension statuses"],
+] as const;
+type Key = (typeof ITEMS)[number][0];
+type Visibility = Record<Key, boolean>;
+
+function loadVisibility(): Visibility {
+	const v = Object.fromEntries(ITEMS.map(([k]) => [k, true])) as Visibility;
+	try {
+		if (existsSync(CONFIG_PATH)) {
+			const saved = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+			for (const [k] of ITEMS) if (typeof saved[k] === "boolean") v[k] = saved[k];
+		}
+	} catch {
+		// Corrupt config: fall back to defaults.
+	}
+	return v;
+}
+
+const fmt = (n: number) => (n < 1000 ? `${n}` : n < 1_000_000 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1_000_000).toFixed(1)}M`);
+
+type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: { total: number } };
+
+function collectStats(ctx: ExtensionContext) {
+	const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+	let hit: number | undefined;
+	const add = (u?: Usage) => {
+		if (!u) return;
+		t.input += u.input;
+		t.output += u.output;
+		t.cacheRead += u.cacheRead;
+		t.cacheWrite += u.cacheWrite;
+		t.cost += u.cost.total;
+	};
+	// Same accounting as the built-in footer: all entries, incl. tool/subagent/compaction usage.
+	for (const e of ctx.sessionManager.getEntries() as any[]) {
+		if (e.type === "usage") add(e.usage);
+		else if (e.type === "message" && e.message.role === "assistant") {
+			const u = e.message.usage as Usage;
+			add(u);
+			const prompt = u.input + u.cacheRead + u.cacheWrite;
+			hit = prompt > 0 ? (u.cacheRead / prompt) * 100 : undefined;
+		} else if (e.type === "message" && e.message.role === "toolResult") add(e.message.usage);
+		else if (e.type === "branch_summary" || e.type === "compaction") add(e.usage);
+	}
+	return { ...t, hit };
+}
+
+export default function (pi: ExtensionAPI) {
+	const show = loadVisibility();
+
+	const apply = (ctx: ExtensionContext) => {
+		if (!show.enabled) {
+			ctx.ui.setFooter(undefined);
+			return;
+		}
+		ctx.ui.setFooter((tui, theme, footerData) => {
+			const unsub = footerData.onBranchChange(() => tui.requestRender());
+			return {
+				dispose: unsub,
+				invalidate() {},
+				render(width: number): string[] {
+					const s = collectStats(ctx);
+					const parts: string[] = [];
+					if (show.input && s.input) parts.push(`↑${fmt(s.input)}`);
+					if (show.output && s.output) parts.push(`↓${fmt(s.output)}`);
+					if (show.cache && (s.cacheRead || s.cacheWrite)) parts.push(`cache: R${fmt(s.cacheRead)} W${fmt(s.cacheWrite)}`);
+					if (show.hit && (s.cacheRead || s.cacheWrite) && s.hit !== undefined) parts.push(`hit: ${s.hit.toFixed(1)}%`);
+					if (show.cost && s.cost) parts.push(`$${s.cost.toFixed(3)}`);
+
+					if (show.ctx) {
+						const cu = ctx.getContextUsage();
+						const window = cu?.contextWindow ?? ctx.model?.contextWindow ?? 0;
+						const pct = cu?.percent ?? null;
+						const text = `ctx ${pct === null ? "?" : `${pct.toFixed(1)}%`}/${fmt(window)}`;
+						parts.push(pct !== null && pct > 90 ? theme.fg("error", text) : pct !== null && pct > 70 ? theme.fg("warning", text) : text);
+					}
+
+					const statuses = footerData.getExtensionStatuses();
+					const ttl = statuses.get(TTL_STATUS_KEY);
+					if (show.ttl && ttl) parts.push(ttl);
+
+					const left = theme.fg("dim", parts.join(" "));
+					const branch = show.branch ? footerData.getGitBranch() : null;
+					const rightText = [show.model ? ctx.model?.id || "no-model" : "", branch ? `(${branch})` : ""].filter(Boolean).join(" ");
+					const right = theme.fg("dim", rightText);
+					const pad = " ".repeat(Math.max(2, width - visibleWidth(left) - visibleWidth(right)));
+					const lines = [truncateToWidth(left + pad + right, width)];
+
+					// Other extensions' statuses on a second line.
+					if (show.statuses) {
+						const others = [...statuses].filter(([k]) => k !== TTL_STATUS_KEY).map(([, v]) => v);
+						if (others.length) lines.push(truncateToWidth(theme.fg("dim", others.join(" ")), width));
+					}
+					return lines;
+				},
+			};
+		});
+	};
+
+	pi.on("session_start", (_e, ctx) => {
+		if (ctx.mode === "tui") apply(ctx);
+	});
+
+	pi.registerCommand("statusline", {
+		description: "Show/hide statusline items",
+		handler: async (_args, ctx) => {
+			if (ctx.mode !== "tui") {
+				ctx.ui.notify("/statusline requires TUI mode", "error");
+				return;
+			}
+			await ctx.ui.custom((tui, theme, _kb, done) => {
+				const items: SettingItem[] = ITEMS.map(([id, label]) => ({
+					id,
+					label,
+					currentValue: show[id] ? ON : OFF,
+					values: [ON, OFF],
+				}));
+				const container = new Container();
+				container.addChild({
+					render: () => [theme.fg("accent", theme.bold("Statusline")), theme.fg("dim", "Enter/Space: toggle • Esc: close"), ""],
+					invalidate() {},
+				});
+				const list = new SettingsList(
+					items,
+					Math.min(items.length + 2, 15),
+					getSettingsListTheme(),
+					(id, value) => {
+						show[id as Key] = value === ON;
+						try {
+							writeFileSync(CONFIG_PATH, `${JSON.stringify(show, null, 2)}\n`);
+						} catch (err) {
+							ctx.ui.notify(`Could not save ${CONFIG_PATH}: ${err}`, "error");
+						}
+						apply(ctx);
+					},
+					() => done(undefined),
+				);
+				container.addChild(list);
+				return {
+					capturesViewportInput: list.capturesViewportInput,
+					render: (width: number) => container.render(width),
+					invalidate: () => container.invalidate(),
+					handleInput(data: string) {
+						list.handleInput?.(data);
+						tui.requestRender();
+					},
+				};
+			});
+		},
+	});
+}
