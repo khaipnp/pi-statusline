@@ -27,6 +27,7 @@ const ITEMS = [
 	["ctx", "ctx: context window"],
 	["ttl", "⏱ cache ttl"],
 	["model", "model"],
+	["effort", "thinking effort"],
 	["branch", "git branch"],
 	["statuses", "other extension statuses"],
 ] as const;
@@ -77,6 +78,7 @@ function collectStats(ctx: ExtensionContext) {
 
 export default function (pi: ExtensionAPI) {
 	const show = loadVisibility();
+	let rerender: (() => void) | undefined;
 
 	const apply = (ctx: ExtensionContext) => {
 		if (!show.enabled) {
@@ -85,8 +87,12 @@ export default function (pi: ExtensionAPI) {
 		}
 		ctx.ui.setFooter((tui, theme, footerData) => {
 			const unsub = footerData.onBranchChange(() => tui.requestRender());
+			rerender = () => tui.requestRender();
 			return {
-				dispose: unsub,
+				dispose() {
+					unsub();
+					rerender = undefined;
+				},
 				invalidate() {},
 				render(width: number): string[] {
 					const s = collectStats(ctx);
@@ -111,7 +117,11 @@ export default function (pi: ExtensionAPI) {
 
 					const left = theme.fg("dim", parts.join(" "));
 					const branch = show.branch ? footerData.getGitBranch() : null;
-					const rightText = [show.model ? ctx.model?.id || "no-model" : "", branch ? `(${branch})` : ""].filter(Boolean).join(" ");
+					// Same wording as the built-in footer; only reasoning models have an effort level.
+					const level = pi.getThinkingLevel();
+					const effort = show.effort && ctx.model?.reasoning ? (level === "off" ? "thinking off" : level) : "";
+					const modelText = [show.model ? ctx.model?.id || "no-model" : "", effort].filter(Boolean).join(" • ");
+					const rightText = [modelText, branch ? `(${branch})` : ""].filter(Boolean).join(" ");
 					const right = theme.fg("dim", rightText);
 					const pad = " ".repeat(Math.max(2, width - visibleWidth(left) - visibleWidth(right)));
 					const lines = [truncateToWidth(left + pad + right, width)];
@@ -126,6 +136,8 @@ export default function (pi: ExtensionAPI) {
 			};
 		});
 	};
+
+	pi.on("thinking_level_select", () => rerender?.());
 
 	pi.on("session_start", (_e, ctx) => {
 		if (ctx.mode === "tui") apply(ctx);
