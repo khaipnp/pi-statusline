@@ -30,7 +30,7 @@ pi install git:github.com/khaipnp/pi-statusline@v0.2.0
 
 ## Usage
 
-Run `/statusline` to open a checklist. `Enter`/`Space` toggles an item, `Esc` closes. Unchecking **custom statusline** restores Pi's built-in footer.
+Run `/statusline` to open a checklist. `Enter`/`Space` toggles an item, `Esc` closes. Unchecking **Custom statusline** restores Pi's built-in footer.
 
 Choices are saved to `~/.pi/agent/statusline.json` (Pi's agent directory) and apply to all sessions.
 

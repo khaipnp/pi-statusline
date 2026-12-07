@@ -3,7 +3,7 @@
  *   ↑in ↓out cache: R W hit: % $cost ctx %/window ⏱ ttl      model (branch)
  * ttl comes from the "cache" status set by pi-cache-countdown.
  * /statusline opens a checklist to show/hide each item; choices persist in
- * <agent dir>/statusline.json (default ~/.pi/agent). Unchecking "custom statusline" restores Pi's built-in footer.
+ * <agent dir>/statusline.json (default ~/.pi/agent). Unchecking "Custom statusline" restores Pi's built-in footer.
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,18 +18,18 @@ const ON = "[x]";
 const OFF = "[ ]";
 
 const ITEMS = [
-	["enabled", "custom statusline"],
-	["input", "↑ input tokens"],
-	["output", "↓ output tokens"],
-	["cache", "cache: read/write"],
-	["hit", "hit: cache hit rate"],
-	["cost", "$ cost"],
-	["ctx", "ctx: context window"],
-	["ttl", "⏱ cache ttl"],
-	["model", "model"],
-	["effort", "thinking effort"],
-	["branch", "git branch"],
-	["statuses", "other extension statuses"],
+	["enabled", "Custom statusline"],
+	["input", "↑ Input tokens"],
+	["output", "↓ Output tokens"],
+	["cache", "Cache: read/write"],
+	["hit", "Hit: cache hit rate"],
+	["cost", "$ Cost"],
+	["ctx", "Ctx: context window"],
+	["ttl", "⏱ Cache TTL"],
+	["model", "Model"],
+	["effort", "Thinking effort"],
+	["branch", "Git branch"],
+	["statuses", "Other extension statuses"],
 ] as const;
 type Key = (typeof ITEMS)[number][0];
 type Visibility = Record<Key, boolean>;
