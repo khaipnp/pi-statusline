@@ -25,7 +25,7 @@ pi install git:github.com/khaipnp/pi-cache-countdown
 Pin a release for a stable install:
 
 ```bash
-pi install git:github.com/khaipnp/pi-statusline@v0.2.0
+pi install git:github.com/khaipnp/pi-statusline@v0.2.1
 ```
 
 ## Usage
