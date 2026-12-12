@@ -1,6 +1,8 @@
 /**
  * Custom statusline (footer):
- *   ↑in ↓out cache: R W hit: % $cost ctx %/window ⏱ ttl      model (branch)
+ *   ↑in ↓out ↓speed cache: R W hit: % $cost ctx %/window ⏱ ttl      model (branch)
+ * ↓speed is the latest assistant response's output throughput (tok/s) plus
+ * time-to-first-token; live-estimated while streaming, exact (from usage) after.
  * ttl comes from the "cache" status set by pi-cache-countdown.
  * /statusline opens a checklist to show/hide each item; choices persist in
  * <agent dir>/statusline.json (default ~/.pi/agent). Unchecking "Custom statusline" restores Pi's built-in footer.
@@ -21,6 +23,7 @@ const ITEMS = [
 	["enabled", "Custom statusline"],
 	["input", "↑ Input tokens"],
 	["output", "↓ Output tokens"],
+	["speed", "↓ Speed: tok/s (TTFT)"],
 	["cache", "Cache: read/write"],
 	["hit", "Hit: cache hit rate"],
 	["cost", "$ Cost"],
@@ -48,6 +51,24 @@ function loadVisibility(): Visibility {
 }
 
 const fmt = (n: number) => (n < 1000 ? `${n}` : n < 1_000_000 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1_000_000).toFixed(1)}M`);
+const fmtDur = (ms: number) => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`);
+
+// Latest assistant response throughput, live-estimated while streaming and
+// finalized from usage on message_end. Used for the ↓ speed item.
+type Speed = { tps: number | null; ttft: number | null; live: boolean };
+
+// Rough token estimate from streamed content (~4 chars/token); usage is only
+// available at message_end, so this powers the live figure.
+function estimateTokens(content: unknown): number {
+	if (!Array.isArray(content)) return 0;
+	let chars = 0;
+	for (const b of content) {
+		if (typeof b?.text === "string") chars += b.text.length;
+		else if (typeof b?.thinking === "string") chars += b.thinking.length;
+		else if (b?.arguments != null) chars += JSON.stringify(b.arguments).length;
+	}
+	return Math.round(chars / 4);
+}
 
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: { total: number } };
 
@@ -80,6 +101,53 @@ export default function (pi: ExtensionAPI) {
 	const show = loadVisibility();
 	let rerender: (() => void) | undefined;
 
+	// --- output throughput (tok/s + TTFT) ---------------------------------
+	const speed: Speed = { tps: null, ttft: null, live: false };
+	let respStart = 0;
+	let firstToken = 0;
+
+	const isAssistant = (m: unknown) => (m as { role?: string } | undefined)?.role === "assistant";
+
+	// Reset at the start of each assistant response; the first stream update
+	// marks time-to-first-token.
+	pi.on("message_start", (event) => {
+		if (!isAssistant(event.message)) return;
+		respStart = Date.now();
+		firstToken = 0;
+		speed.tps = null;
+		speed.ttft = null;
+		speed.live = true;
+	});
+
+	// Live estimate per streamed chunk (the TUI already re-renders on tokens).
+	pi.on("message_update", (event) => {
+		if (!isAssistant(event.message)) return;
+		if (!firstToken) {
+			firstToken = Date.now();
+			speed.ttft = firstToken - respStart;
+		}
+		const elapsed = (Date.now() - firstToken) / 1000;
+		if (elapsed > 0) speed.tps = estimateTokens((event.message as { content?: unknown }).content) / elapsed;
+		rerender?.();
+	});
+
+	// Finalize with the exact output token count from usage.
+	pi.on("message_end", (event) => {
+		if (!isAssistant(event.message)) return;
+		const u = (event.message as { usage?: { output?: number } }).usage;
+		const now = Date.now();
+		if (u?.output && respStart) {
+			const base = firstToken || respStart;
+			const secs = (now - base) / 1000;
+			if (secs > 0) speed.tps = u.output / secs;
+			if (firstToken) speed.ttft = firstToken - respStart;
+		}
+		speed.live = false;
+		respStart = 0;
+		rerender?.();
+	});
+	// ----------------------------------------------------------------------
+
 	const apply = (ctx: ExtensionContext) => {
 		if (!show.enabled) {
 			ctx.ui.setFooter(undefined);
@@ -99,6 +167,10 @@ export default function (pi: ExtensionAPI) {
 					const parts: string[] = [];
 					if (show.input && s.input) parts.push(`↑${fmt(s.input)}`);
 					if (show.output && s.output) parts.push(`↓${fmt(s.output)}`);
+					if (show.speed && speed.tps !== null) {
+						const tps = speed.tps >= 100 ? `${Math.round(speed.tps)}` : speed.tps.toFixed(1);
+						parts.push(`↓${tps} tok/s${speed.ttft !== null ? ` ${fmtDur(speed.ttft)}` : ""}`);
+					}
 					if (show.cache && (s.cacheRead || s.cacheWrite)) parts.push(`cache: R${fmt(s.cacheRead)} W${fmt(s.cacheWrite)}`);
 					if (show.hit && (s.cacheRead || s.cacheWrite) && s.hit !== undefined) parts.push(`hit: ${s.hit.toFixed(1)}%`);
 					if (show.cost && s.cost) parts.push(`$${s.cost.toFixed(3)}`);

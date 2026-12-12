@@ -1,0 +1,15 @@
+{
+	"compilerOptions": {
+		"target": "es2022",
+		"module": "esnext",
+		"moduleResolution": "bundler",
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"paths": {
+			"@earendil-works/pi-coding-agent": ["./node_modules/@earendil-works/pi-coding-agent"],
+			"@earendil-works/pi-tui": ["./node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-tui"]
+		}
+	},
+	"include": ["extensions/**/*.ts"]
+}

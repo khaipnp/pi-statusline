@@ -3,10 +3,11 @@
 Replaces the Pi footer with a configurable statusline:
 
 ```
-↑12k ↓3k cache: R40k W2k hit: 87.5% $0.123 ctx 45.2%/200k ⏱ 4:32/5m      claude-opus-5-5 • high (main)
+↑12k ↓3k ↓87 tok/s 120ms cache: R40k W2k hit: 87.5% $0.123 ctx 45.2%/200k ⏱ 4:32/5m      claude-opus-5-5 • high (main)
 ```
 
 - `↑` / `↓`: input / output tokens for the whole session (incl. tool, subagent and compaction usage).
+- `↓ ... tok/s`: output throughput of the latest response, followed by time to first token (e.g. `↓87 tok/s 120ms`); live-estimated while streaming, exact from usage after the response. Useful for local LLMs.
 - `cache:`: cache read / write tokens for the session.
 - `hit:`: cache hit rate of the latest response.
 - `$`: session cost.
