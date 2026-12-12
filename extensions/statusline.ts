@@ -1,6 +1,8 @@
 /**
  * Custom statusline (footer):
- *   ↑in ↓out ↓speed cache: R W hit: % $cost ctx %/window ⏱ ttl      model (branch)
+ *   ↑in ↓out ↓speed cache: R W hit: % $cost ctx %/window ⏱ ttl 5h % 7d %      model (branch)
+ * 5h/7d is the subscription quota used, read from Anthropic's unified rate-limit
+ * response headers (subscription sign-in only); warns once when one passes 90%.
  * ↓speed is the latest assistant response's output throughput (tok/s) plus
  * time-to-first-token; live-estimated while streaming, exact (from usage) after.
  * ttl comes from the "cache" status set by pi-cache-countdown.
@@ -29,6 +31,7 @@ const ITEMS = [
 	["cost", "$ Cost"],
 	["ctx", "Ctx: context window"],
 	["ttl", "⏱ Cache TTL"],
+	["limits", "5h/7d: subscription quota used"],
 	["model", "Model"],
 	["effort", "Thinking effort"],
 	["branch", "Git branch"],
@@ -148,6 +151,28 @@ export default function (pi: ExtensionAPI) {
 	});
 	// ----------------------------------------------------------------------
 
+	// --- subscription quota (Anthropic unified rate limits) ---------------
+	// Utilization is a 0..1 fraction per window; headers only appear when
+	// signed in with a Claude subscription.
+	const quota: { "5h"?: number; "7d"?: number } = {};
+	const warned = new Set<string>();
+	pi.on("after_provider_response", (event, ctx) => {
+		const h = event.headers ?? {};
+		let changed = false;
+		for (const w of ["5h", "7d"] as const) {
+			const v = Number.parseFloat(h[`anthropic-ratelimit-unified-${w}-utilization`] ?? "");
+			if (!Number.isFinite(v)) continue;
+			quota[w] = v * 100;
+			changed = true;
+			if (quota[w] >= 90 && !warned.has(w)) {
+				warned.add(w);
+				if (ctx.hasUI) ctx.ui.notify(`Subscription ${w} quota at ${quota[w].toFixed(0)}% — consider a cheaper or local model.`, "warning");
+			}
+		}
+		if (changed) rerender?.();
+	});
+	// ----------------------------------------------------------------------
+
 	const apply = (ctx: ExtensionContext) => {
 		if (!show.enabled) {
 			ctx.ui.setFooter(undefined);
@@ -186,6 +211,15 @@ export default function (pi: ExtensionAPI) {
 					const statuses = footerData.getExtensionStatuses();
 					const ttl = statuses.get(TTL_STATUS_KEY);
 					if (show.ttl && ttl) parts.push(ttl);
+
+					if (show.limits) {
+						for (const w of ["5h", "7d"] as const) {
+							const pct = quota[w];
+							if (pct === undefined) continue;
+							const text = `${w} ${pct.toFixed(0)}%`;
+							parts.push(pct >= 90 ? theme.fg("error", text) : pct >= 70 ? theme.fg("warning", text) : text);
+						}
+					}
 
 					const left = theme.fg("dim", parts.join(" "));
 					const branch = show.branch ? footerData.getGitBranch() : null;

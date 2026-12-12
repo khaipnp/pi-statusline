@@ -3,7 +3,7 @@
 Replaces the Pi footer with a configurable statusline:
 
 ```
-↑12k ↓3k ↓87 tok/s 120ms cache: R40k W2k hit: 87.5% $0.123 ctx 45.2%/200k ⏱ 4:32/5m      claude-opus-5-5 • high (main)
+↑12k ↓3k ↓87 tok/s 120ms cache: R40k W2k hit: 87.5% $0.123 ctx 45.2%/200k ⏱ 4:32/5m 5h 8% 7d 74%      claude-opus-5-5 • high (main)
 ```
 
 - `↑` / `↓`: input / output tokens for the whole session (incl. tool, subagent and compaction usage).
@@ -13,6 +13,7 @@ Replaces the Pi footer with a configurable statusline:
 - `$`: session cost.
 - `ctx`: context window usage; yellow above 70%, red above 90%.
 - `⏱`: prompt-cache TTL countdown, provided by [pi-cache-countdown](https://github.com/khaipnp/pi-cache-countdown) (install it separately; hidden if absent).
+- `5h` / `7d`: share of the Claude subscription quota used in the 5-hour and weekly windows, from Anthropic's rate-limit response headers. Shown only when signed in with a Claude subscription; yellow at 70%, red at 90%, with a one-time warning at 90%.
 - Right side: model, thinking effort (reasoning models only) and git branch. Statuses from other extensions are shown on a second line.
 
 ## Install
