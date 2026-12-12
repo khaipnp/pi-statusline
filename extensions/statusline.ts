@@ -8,6 +8,8 @@
  * ttl comes from the "cache" status set by pi-cache-countdown.
  * "Model & mode in editor border" moves model and thinking level from the footer to
  * the editor's bottom border, plus the input mode (bash for `!`, bash no-ctx for `!!`).
+ * /usage opens an overlay with the quota windows (and when they reset) and the
+ * cost, turns and tokens of each task (prompt → idle) on the current branch.
  * /statusline opens a checklist to show/hide each item; choices persist in
  * <agent dir>/statusline.json (default ~/.pi/agent). Unchecking "Custom statusline" restores Pi's built-in footer.
  */
@@ -17,7 +19,7 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, KeybindingsManager } from "@earendil-works/pi-coding-agent";
 import { CustomEditor, getAgentDir, getSettingsListTheme } from "@earendil-works/pi-coding-agent";
 import type { EditorTheme, TUI } from "@earendil-works/pi-tui";
-import { Container, type SettingItem, SettingsList, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, type SettingItem, SettingsList, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const TTL_STATUS_KEY = "cache";
 const CONFIG_PATH = join(getAgentDir(), "statusline.json");
@@ -78,6 +80,44 @@ function estimateTokens(content: unknown): number {
 }
 
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: { total: number } };
+
+const textOf = (content: unknown): string =>
+	typeof content === "string"
+		? content
+		: Array.isArray(content)
+			? content.map((c) => (c?.type === "text" ? c.text : "")).join(" ")
+			: "";
+
+type Task = { prompt: string; turns: number; tokens: number; cost: number };
+
+/** Tasks on the current branch: each user prompt plus the model work that followed it. */
+function collectTasks(ctx: ExtensionContext): Task[] {
+	const tasks: Task[] = [];
+	for (const e of ctx.sessionManager.getBranch() as any[]) {
+		if (e.type !== "message") continue;
+		const m = e.message;
+		if (m.role === "user") {
+			tasks.push({ prompt: textOf(m.content).replace(/\s+/g, " ").trim() || "(attachment)", turns: 0, tokens: 0, cost: 0 });
+			continue;
+		}
+		const t = tasks.at(-1);
+		const u = m.usage as Usage | undefined;
+		if (!t || !u || (m.role !== "assistant" && m.role !== "toolResult")) continue;
+		if (m.role === "assistant") t.turns++;
+		// cacheRead excluded: it is re-reading the same context every turn, not new work.
+		t.tokens += u.input + u.output + u.cacheWrite;
+		t.cost += u.cost.total;
+	}
+	return tasks;
+}
+
+const fmtReset = (epochSec: number | undefined) => {
+	if (!epochSec) return "";
+	const mins = Math.max(0, Math.round((epochSec * 1000 - Date.now()) / 60_000));
+	const d = Math.floor(mins / 1440);
+	const h = Math.floor((mins % 1440) / 60);
+	return `resets in ${d ? `${d}d ` : ""}${h ? `${h}h ` : ""}${d ? "" : `${mins % 60}m`}`.trim();
+};
 
 function collectStats(ctx: ExtensionContext) {
 	const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
@@ -159,6 +199,7 @@ export default function (pi: ExtensionAPI) {
 	// Utilization is a 0..1 fraction per window; headers only appear when
 	// signed in with a Claude subscription.
 	const quota: { "5h"?: number; "7d"?: number } = {};
+	const quotaReset: { "5h"?: number; "7d"?: number } = {}; // epoch seconds
 	const warned = new Set<string>();
 	pi.on("after_provider_response", (event, ctx) => {
 		const h = event.headers ?? {};
@@ -167,6 +208,7 @@ export default function (pi: ExtensionAPI) {
 			const v = Number.parseFloat(h[`anthropic-ratelimit-unified-${w}-utilization`] ?? "");
 			if (!Number.isFinite(v)) continue;
 			quota[w] = v * 100;
+			quotaReset[w] = Number.parseInt(h[`anthropic-ratelimit-unified-${w}-reset`] ?? "", 10) || undefined;
 			changed = true;
 			if (quota[w] >= 90 && !warned.has(w)) {
 				warned.add(w);
@@ -287,6 +329,68 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", (_e, ctx) => {
 		if (ctx.mode === "tui") apply(ctx);
+	});
+
+	pi.registerCommand("usage", {
+		description: "Subscription quota and per-task cost for this session",
+		handler: async (_args, ctx) => {
+			if (ctx.mode !== "tui") {
+				ctx.ui.notify("/usage requires TUI mode", "error");
+				return;
+			}
+			const MAX_TASKS = 15;
+			await ctx.ui.custom<void>(
+				(_tui, theme, _kb, done) => ({
+					invalidate() {},
+					handleInput(data: string) {
+						if (matchesKey(data, "escape") || matchesKey(data, "return") || data === "q") done();
+					},
+					render(width: number): string[] {
+						const dim = (s: string) => theme.fg("dim", s);
+						const out = [theme.fg("accent", theme.bold("Usage")), ""];
+
+						out.push(theme.bold("Claude subscription"));
+						if (quota["5h"] === undefined && quota["7d"] === undefined) {
+							out.push(dim("  no data yet (needs a Claude subscription response this session)"));
+						}
+						for (const w of ["5h", "7d"] as const) {
+							const pct = quota[w];
+							if (pct === undefined) continue;
+							const barW = 20;
+							const filled = Math.min(barW, Math.round((pct / 100) * barW));
+							const color = pct >= 90 ? "error" : pct >= 70 ? "warning" : "success";
+							const bar = theme.fg(color, "█".repeat(filled)) + dim("░".repeat(barW - filled));
+							out.push(`  ${w.padEnd(3)} ${bar} ${pct.toFixed(0).padStart(3)}%  ${dim(fmtReset(quotaReset[w]))}`);
+						}
+
+						const tasks = collectTasks(ctx);
+						const total = tasks.reduce((a, t) => ({ cost: a.cost + t.cost, tokens: a.tokens + t.tokens }), { cost: 0, tokens: 0 });
+						out.push("", theme.bold(`Tasks this session (${tasks.length})`) + dim("  API-equiv. cost, tokens excl. cache reads"));
+						const row = (cost: string, turns: string, tokens: string, prompt: string) =>
+							`  ${cost.padStart(8)} ${turns.padStart(5)} ${tokens.padStart(7)}  ${prompt}`;
+						out.push(dim(row("cost", "turns", "tokens", "prompt")));
+						if (tasks.length > MAX_TASKS) out.push(dim(`  … ${tasks.length - MAX_TASKS} earlier`));
+						for (const t of tasks.slice(-MAX_TASKS)) {
+							out.push(row(`$${t.cost.toFixed(3)}`, `${t.turns}`, fmt(t.tokens), t.prompt));
+						}
+						out.push(theme.bold(row(`$${total.cost.toFixed(3)}`, "", fmt(total.tokens), "total")));
+						out.push("", dim("Esc / Enter / q: close"));
+						// Framed so it reads as a modal over the transcript.
+						const inner = Math.max(1, width - 4);
+						const b = (s: string) => theme.fg("border", s);
+						return [
+							b(`╭${"─".repeat(width - 2)}╮`),
+							...out.map((l) => {
+								const cell = truncateToWidth(l, inner);
+								return `${b("│")} ${cell}${" ".repeat(inner - visibleWidth(cell))} ${b("│")}`;
+							}),
+							b(`╰${"─".repeat(width - 2)}╯`),
+						];
+					},
+				}),
+				{ overlay: true, overlayOptions: { anchor: "center", width: "80%", margin: 1 } },
+			);
+		},
 	});
 
 	pi.registerCommand("statusline", {

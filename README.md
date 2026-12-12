@@ -23,6 +23,22 @@ Model, thinking effort and input mode sit on the editor's bottom border:
 - Right side: git branch. Statuses from other extensions are shown on a second line.
 - Editor border: model, thinking effort (reasoning models only) and the input mode (`bash` for `!cmd`, `bash no-ctx` for `!!cmd`). Uncheck "Model & mode in editor border" in `/statusline` to show model and effort on the right of the footer instead.
 
+### /usage
+
+Opens an overlay with the Claude subscription windows (bar, % used, time until reset) and each task on the current branch (a prompt and the work until Pi is idle): API-equivalent cost, model turns and tokens (input + output + cache write; cache reads excluded since they re-read the same context every turn).
+
+```
+Claude subscription
+  5h  ███░░░░░░░░░░░░░░░░░  13%  resets in 2h 10m
+  7d  ██████████████████░░  92%  resets in 3d 5h
+
+Tasks this session (2)  API-equiv. cost, tokens excl. cache reads
+      cost turns  tokens  prompt
+    $0.170     2    8.9k  Fix the TypeScript 7 LSP errors in pi-lsp
+    $0.010     1     510  commit and push
+    $0.180          9.5k  total
+```
+
 ## Install
 
 ```bash
