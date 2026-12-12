@@ -6,14 +6,17 @@
  * ↓speed is the latest assistant response's output throughput (tok/s) plus
  * time-to-first-token; live-estimated while streaming, exact (from usage) after.
  * ttl comes from the "cache" status set by pi-cache-countdown.
+ * "Model & mode in editor border" moves model and thinking level from the footer to
+ * the editor's bottom border, plus the input mode (bash for `!`, bash no-ctx for `!!`).
  * /statusline opens a checklist to show/hide each item; choices persist in
  * <agent dir>/statusline.json (default ~/.pi/agent). Unchecking "Custom statusline" restores Pi's built-in footer.
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { getAgentDir, getSettingsListTheme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, KeybindingsManager } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, getAgentDir, getSettingsListTheme } from "@earendil-works/pi-coding-agent";
+import type { EditorTheme, TUI } from "@earendil-works/pi-tui";
 import { Container, type SettingItem, SettingsList, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const TTL_STATUS_KEY = "cache";
@@ -34,6 +37,7 @@ const ITEMS = [
 	["limits", "5h/7d: subscription quota used"],
 	["model", "Model"],
 	["effort", "Thinking effort"],
+	["border", "Model & mode in editor border"],
 	["branch", "Git branch"],
 	["statuses", "Other extension statuses"],
 ] as const;
@@ -173,7 +177,41 @@ export default function (pi: ExtensionAPI) {
 	});
 	// ----------------------------------------------------------------------
 
+	// "claude-opus-5-5 • high": same wording as the built-in footer; only reasoning models have an effort level.
+	const modelLabel = (ctx: ExtensionContext) => {
+		const level = pi.getThinkingLevel();
+		const effort = show.effort && ctx.model?.reasoning ? (level === "off" ? "thinking off" : level) : "";
+		return [show.model ? ctx.model?.id || "no-model" : "", effort].filter(Boolean).join(" • ");
+	};
+
+	let editorTui: TUI | undefined;
+	const applyBorder = (ctx: ExtensionContext) => {
+		if (!show.border) {
+			editorTui = undefined;
+			ctx.ui.setEditorComponent(undefined);
+			return;
+		}
+		class StatusBorderEditor extends CustomEditor {
+			constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) {
+				// Same as Pi's default editor; Pi copies padding, border color and handlers onto it.
+				super(tui, theme, keybindings, { embedWorkingStatus: true });
+				editorTui = tui;
+			}
+			protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
+				const text = this.getText();
+				const mode = text.startsWith("!!") ? "bash no-ctx" : text.startsWith("!") ? "bash" : "";
+				const label = [modelLabel(ctx), mode].filter(Boolean).join(" · ");
+				// Keep the scroll indicator ("↓ N more") when the input overflows.
+				if (hiddenLineCount > 0 || !label || width < 8) return super.renderBottomBorder(width, hiddenLineCount);
+				const right = ` ${truncateToWidth(label, width - 6)} `;
+				return this.borderColor("─".repeat(width - visibleWidth(right) - 2)) + ctx.ui.theme.fg("dim", right) + this.borderColor("──");
+			}
+		}
+		ctx.ui.setEditorComponent((tui, theme, keybindings) => new StatusBorderEditor(tui, theme, keybindings));
+	};
+
 	const apply = (ctx: ExtensionContext) => {
+		if (ctx.mode === "tui") applyBorder(ctx);
 		if (!show.enabled) {
 			ctx.ui.setFooter(undefined);
 			return;
@@ -223,10 +261,7 @@ export default function (pi: ExtensionAPI) {
 
 					const left = theme.fg("dim", parts.join(" "));
 					const branch = show.branch ? footerData.getGitBranch() : null;
-					// Same wording as the built-in footer; only reasoning models have an effort level.
-					const level = pi.getThinkingLevel();
-					const effort = show.effort && ctx.model?.reasoning ? (level === "off" ? "thinking off" : level) : "";
-					const modelText = [show.model ? ctx.model?.id || "no-model" : "", effort].filter(Boolean).join(" • ");
+					const modelText = show.border ? "" : modelLabel(ctx);
 					const rightText = [modelText, branch ? `(${branch})` : ""].filter(Boolean).join(" ");
 					const right = theme.fg("dim", rightText);
 					const pad = " ".repeat(Math.max(2, width - visibleWidth(left) - visibleWidth(right)));
@@ -243,7 +278,12 @@ export default function (pi: ExtensionAPI) {
 		});
 	};
 
-	pi.on("thinking_level_select", () => rerender?.());
+	const rerenderAll = () => {
+		rerender?.();
+		editorTui?.requestRender();
+	};
+	pi.on("thinking_level_select", rerenderAll);
+	pi.on("model_select", rerenderAll);
 
 	pi.on("session_start", (_e, ctx) => {
 		if (ctx.mode === "tui") apply(ctx);
